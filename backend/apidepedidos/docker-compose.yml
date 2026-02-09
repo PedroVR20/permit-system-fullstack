@@ -1,0 +1,37 @@
+
+services:
+  mongodb_pedidos:
+    image: mongo:latest
+    container_name: mongodb_pedidos
+    ports:
+      - "27017:27017"
+    volumes:
+      - pedidos_data:/data/db
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=user
+      - MONGO_INITDB_ROOT_PASSWORD=userpass
+    networks:
+      - kanban-network
+
+  mongodb_logs:
+    image: mongo:latest
+    container_name: mongodb_logs
+    ports:
+      - "27018:27017"
+    volumes:
+      - logs_data:/data/db
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=user
+      - MONGO_INITDB_ROOT_PASSWORD=userpass
+    networks:
+      - kanban-network
+
+volumes:
+  pedidos_data:
+    driver: local
+  logs_data:
+    driver: local
+
+networks:
+  kanban-network:
+    driver: bridge

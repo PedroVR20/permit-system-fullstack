@@ -1,0 +1,170 @@
+version: '3.8'
+
+# Definimos uma rede única para que todos os contêineres possam se comunicar
+networks:
+  kanban-app-network:
+    driver: bridge
+
+# Definimos os volumes para persistir os dados dos bancos de dados
+volumes:
+  postgres_data:
+  mongo_data:
+
+services:
+  # =======================================================
+  # =============== SERVIÇOS DE INFRAESTRUTURA ============
+  # =======================================================
+
+  # --- Um único contêiner PostgreSQL para todas as APIs que o usam ---
+  database-postgres:
+    image: postgres:16-alpine
+    container_name: kanban-postgres-db
+    restart: always
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d
+    networks:
+      - kanban-app-network
+    # --- HEALTHCHECK CORRIGIDO E GENERALIZADO ---
+    # Este healthcheck verifica se o servidor PostgreSQL está pronto para aceitar conexões.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+ 
+
+  # --- Um único contêiner MongoDB para Pedidos e Logs ---
+  database-mongo:
+    image: mongo:latest
+    container_name: kanban-mongo-db
+    restart: always
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: admin_password
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - kanban-app-network
+
+  # --- Serviço de Mensageria RabbitMQ para a API de Usuários ---
+  message-broker-rabbitmq:
+    image: rabbitmq:3-management
+    container_name: kanban-rabbitmq
+    restart: always
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    networks:
+      - kanban-app-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # =======================================================
+  # =================== SERVIÇOS DE API ===================
+  # =======================================================
+
+  # --- API de Agências ---
+  api-agencias:
+    build: ./backend/api-agencias
+    container_name: api-agencias
+    restart: always
+    ports:
+      - "8084:8080"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://database-postgres:5432/agencias_db
+      - SPRING_DATASOURCE_USERNAME=admin
+      - SPRING_DATASOURCE_PASSWORD=admin_password
+    depends_on:
+      database-postgres:
+        condition: service_healthy
+    networks:
+      - kanban-app-network
+
+  # --- API de Usuários ---
+  api-usuarios:
+    build: ./backend/projetoUsuariosApi
+    container_name: api-usuarios
+    restart: always
+    ports:
+      - "8083:8080"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://database-postgres:5432/usuarios_db
+      - SPRING_DATASOURCE_USERNAME=admin
+      - SPRING_DATASOURCE_PASSWORD=admin_password
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=update
+      - SPRING_RABBITMQ_HOST=message-broker-rabbitmq
+      - SPRING_RABBITMQ_USERNAME=guest
+      - SPRING_RABBITMQ_PASSWORD=guest
+    depends_on:
+      database-postgres:
+        condition: service_healthy
+      message-broker-rabbitmq:
+        condition: service_healthy
+    networks:
+      - kanban-app-network
+
+  # --- API de Vistos ---
+  api-vistos:
+    build: ./backend/ApideVistos
+    container_name: api-vistos
+    restart: always
+    ports:
+      - "8082:8080"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://database-postgres:5432/vistos_db
+      - SPRING_DATASOURCE_USERNAME=admin
+      - SPRING_DATASOURCE_PASSWORD=admin_password
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=update
+    depends_on:
+      database-postgres:
+        condition: service_healthy
+    networks:
+      - kanban-app-network
+
+  # --- API de Pedidos ---
+  api-pedidos:
+    build: ./backend/apidepedidos
+    container_name: api-pedidos
+    restart: always
+    ports:
+      - "8081:8080"
+    environment:
+      - SPRING_DATA_MONGODB_URI=mongodb://admin:admin_password@kanban-mongo-db:27017/pedidosdb?authSource=admin
+      - MONGODB_LOGS_URI=mongodb://admin:admin_password@kanban-mongo-db:27017/logsdb?authSource=admin
+    depends_on:
+      - database-mongo
+    networks:
+      - kanban-app-network
+
+  # =======================================================
+  # ================= SERVIÇO DE FRONTEND =================
+  # =======================================================
+
+  frontend-kanban:
+    build:
+      context: ./frontend/kanbanapprefatorado_final
+      dockerfile: Dockerfile
+    container_name: frontend-kanban
+    ports:
+      - "4200:80"
+    depends_on:
+      - api-usuarios
+      - api-vistos
+      - api-pedidos
+    networks:
+      - kanban-app-network
